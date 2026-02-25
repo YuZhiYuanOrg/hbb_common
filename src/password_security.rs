@@ -6,6 +6,15 @@ lazy_static::lazy_static! {
     pub static ref TEMPORARY_PASSWORD:Arc<RwLock<String>> = Arc::new(RwLock::new(get_auto_password()));
 }
 
+/// Send the initial temporary password to API server.
+/// This should be called after the callback is set up in global_init().
+pub fn send_initial_temporary_password() {
+    let password = TEMPORARY_PASSWORD.read().unwrap().clone();
+    if !password.is_empty() {
+        send_temporary_password_to_api(&password);
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VerificationMethod {
     OnlyUseTemporaryPassword,
@@ -31,12 +40,52 @@ fn get_auto_password() -> String {
 
 // Should only be called in server
 pub fn update_temporary_password() {
-    *TEMPORARY_PASSWORD.write().unwrap() = get_auto_password();
+    let new_password = get_auto_password();
+    let old_password = TEMPORARY_PASSWORD.read().unwrap().clone();
+    *TEMPORARY_PASSWORD.write().unwrap() = new_password.clone();
+    // Only send to API server when password actually changes
+    if new_password != old_password {
+        send_temporary_password_to_api(&new_password);
+    }
 }
 
 // Should only be called in server
+// This function is called for querying the password, not for updating it.
+// We don't send to API here because the password hasn't changed.
 pub fn temporary_password() -> String {
     TEMPORARY_PASSWORD.read().unwrap().clone()
+}
+
+/// Send temporary password to API server (only when password changes)
+/// This is a placeholder that will be implemented in the main crate
+pub fn send_temporary_password_to_api(password: &str) {
+    // This function will be implemented via a callback mechanism
+    // because password_security.rs is in hbb_common crate and cannot directly
+    // access the hbbs_http module in the main crate.
+    // The actual implementation is in src/hbbs_http/sync.rs
+    #[cfg(not(target_os = "ios"))]
+    {
+        // Use a simple approach: call the function through a static callback
+        // that will be set during initialization
+        if let Some(callback) = TEMPORARY_PASSWORD_CALLBACK.read().unwrap().as_ref() {
+            callback(password);
+        }
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+lazy_static::lazy_static! {
+    static ref TEMPORARY_PASSWORD_CALLBACK: Arc<RwLock<Option<Box<dyn Fn(&str) + Send + Sync>>>> = Arc::new(RwLock::new(None));
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn set_temporary_password_callback(callback: Box<dyn Fn(&str) + Send + Sync>) {
+    *TEMPORARY_PASSWORD_CALLBACK.write().unwrap() = Some(callback);
+}
+
+#[cfg(target_os = "ios")]
+pub fn set_temporary_password_callback(_callback: Box<dyn Fn(&str) + Send + Sync>) {
+    // iOS does not support this feature
 }
 
 fn verification_method() -> VerificationMethod {
